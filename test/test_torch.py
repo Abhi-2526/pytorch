@@ -11626,6 +11626,23 @@ tensor([[[1.+1.j, 1.+1.j, 1.+1.j,  ..., 1.+1.j, 1.+1.j, 1.+1.j],
                 sys.modules.pop("lazy_stack_mod", None)
             self.assertIn("return f()  # zipped line", _format_stack(stack))
 
+    def test_manual_seed_skips_uncompiled_backends(self):
+        # A seed queued for a backend that isn't compiled can never run.
+        backends = [m for m in (torch.cuda, torch.xpu) if not m._is_compiled()]
+        if not backends:
+            self.skipTest("CUDA and XPU are both compiled")
+        rng_state = torch.get_rng_state()
+        try:
+            for backend in backends:
+                with self.subTest(backend.__name__), unittest.mock.patch.object(
+                    backend.random, "_lazy_call"
+                ) as lazy_call:
+                    torch.manual_seed(0)
+                    torch.seed()
+                    lazy_call.assert_not_called()
+        finally:
+            torch.set_rng_state(rng_state)
+
     # FIXME: Describe this test and port to the generic device framework in a more
     #   appropriate test suite for the copy operation
     def test_copy_transpose(self):

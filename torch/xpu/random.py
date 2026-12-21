@@ -103,6 +103,9 @@ def manual_seed_all(seed: int) -> None:
         seed (int): The desired seed.
     """
     seed = int(seed)
+    # torch.manual_seed() calls this on every build, and the queued seed could never run
+    if not torch.xpu._is_compiled():
+        return
 
     def cb() -> None:
         for i in range(device_count()):
