@@ -2,6 +2,7 @@
 import copyreg
 import functools
 import importlib
+import linecache
 import logging
 import math
 import os
@@ -1071,6 +1072,27 @@ def _dummy_type(name: str) -> type:
     return type(
         name, (object,), {"__init__": get_err_fn(True), "__new__": get_err_fn(False)}
     )
+
+
+def _capture_stack() -> list[tuple[str, int, str]]:
+    # traceback.format_stack() reads every frame's source line through linecache,
+    # which is slow and only needed if a deferred call fails: see _format_stack().
+    # Like traceback.format_stack(): keep the innermost frames, none if the limit is <= 0.
+    limit = getattr(sys, "tracebacklimit", None)
+    frames = []
+    frame = sys._getframe(1)
+    while frame is not None and (limit is None or len(frames) < limit):
+        filename = frame.f_code.co_filename
+        # Records the module's loader without reading anything, so source in a zip can be found later.
+        linecache.lazycache(filename, frame.f_globals)
+        frames.append((filename, frame.f_lineno, frame.f_code.co_name))
+        frame = frame.f_back
+    frames.reverse()
+    return frames
+
+
+def _format_stack(frames: list[tuple[str, int, str]]) -> str:
+    return "".join(traceback.format_list([(*f, None) for f in frames]))
 
 
 class _LazySeedTracker:

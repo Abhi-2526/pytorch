@@ -17,7 +17,6 @@ import importlib.util
 import os
 import platform
 import threading
-import traceback
 import warnings
 from collections.abc import Callable
 from enum import auto, Enum
@@ -26,7 +25,13 @@ from typing import Any, cast, NewType, Optional, TYPE_CHECKING
 
 import torch
 import torch._C
-from torch._utils import _dummy_type, _LazySeedTracker, classproperty
+from torch._utils import (
+    _capture_stack,
+    _dummy_type,
+    _format_stack,
+    _LazySeedTracker,
+    classproperty,
+)
 from torch.types import Device
 
 from . import _device_limits, gds
@@ -53,7 +58,7 @@ _initialized = False
 _tls = threading.local()
 _initialization_lock = threading.Lock()
 _queued_calls: list[
-    tuple[Callable[[], None], list[str]]
+    tuple[Callable[[], None], list[tuple[str, int, str]]]
 ] = []  # don't invoke these until initialization occurs
 _is_in_bad_fork = getattr(torch._C, "_cuda_isInBadFork", lambda: False)
 
@@ -547,17 +552,14 @@ def _lazy_call(callable, **kwargs):
         if is_initialized():
             run_now = True
         else:
-            # TODO(torch_deploy): this accesses linecache, which attempts to read the
-            # file system to get traceback info. Patch linecache or do something
-            # else here if this ends up being important.
             global _lazy_seed_tracker
             if kwargs.get("seed_all", False):
-                _lazy_seed_tracker.queue_seed_all(callable, traceback.format_stack())
+                _lazy_seed_tracker.queue_seed_all(callable, _capture_stack())
             elif kwargs.get("seed", False):
-                _lazy_seed_tracker.queue_seed(callable, traceback.format_stack())
+                _lazy_seed_tracker.queue_seed(callable, _capture_stack())
             else:
                 # Don't store the actual traceback to avoid memory cycle
-                _queued_calls.append((callable, traceback.format_stack()))
+                _queued_calls.append((callable, _capture_stack()))
 
     if run_now:
         callable()
@@ -632,7 +634,7 @@ def _lazy_init():
                 except Exception as e:
                     msg = (
                         f"CUDA call failed lazily at initialization with error: {str(e)}\n\n"
-                        f"CUDA call was originally invoked at:\n\n{''.join(orig_traceback)}"
+                        f"CUDA call was originally invoked at:\n\n{_format_stack(orig_traceback)}"
                     )
                     raise DeferredCudaCallError(msg) from e
         finally:

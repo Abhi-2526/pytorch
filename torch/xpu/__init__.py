@@ -13,7 +13,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import threading
-import traceback
 import warnings
 from ctypes import byref, c_double, c_uint32, c_void_p, cast, pointer
 from functools import lru_cache
@@ -21,7 +20,7 @@ from typing import Any, NewType, TYPE_CHECKING
 
 import torch
 import torch._C
-from torch._utils import _dummy_type, _LazySeedTracker
+from torch._utils import _capture_stack, _dummy_type, _format_stack, _LazySeedTracker
 
 
 if TYPE_CHECKING:
@@ -44,7 +43,7 @@ _initialized = False
 _tls = threading.local()
 _initialization_lock = threading.Lock()
 _queued_calls: list[
-    tuple[Callable[[], None], list[str]]
+    tuple[Callable[[], None], list[tuple[str, int, str]]]
 ] = []  # don't invoke these until initialization occurs
 _is_in_bad_fork = getattr(torch._C, "_xpu_isInBadFork", lambda: False)
 _lazy_seed_tracker = _LazySeedTracker()
@@ -363,12 +362,12 @@ def _lazy_call(callable, **kwargs) -> None:
         else:
             global _lazy_seed_tracker
             if kwargs.get("seed_all", False):
-                _lazy_seed_tracker.queue_seed_all(callable, traceback.format_stack())
+                _lazy_seed_tracker.queue_seed_all(callable, _capture_stack())
             elif kwargs.get("seed", False):
-                _lazy_seed_tracker.queue_seed(callable, traceback.format_stack())
+                _lazy_seed_tracker.queue_seed(callable, _capture_stack())
             else:
                 # Don't store the actual traceback to avoid memory cycle
-                _queued_calls.append((callable, traceback.format_stack()))
+                _queued_calls.append((callable, _capture_stack()))
 
 
 def init() -> None:
@@ -412,7 +411,7 @@ def _lazy_init() -> None:
                 except Exception as e:
                     msg = (
                         f"XPU call failed lazily at initialization with error: {str(e)}\n\n"
-                        f"XPU call was originally invoked at:\n\n{''.join(orig_traceback)}"
+                        f"XPU call was originally invoked at:\n\n{_format_stack(orig_traceback)}"
                     )
                     raise Exception(msg) from e  # noqa: TRY002
         finally:

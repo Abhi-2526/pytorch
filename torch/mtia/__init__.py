@@ -4,14 +4,13 @@ This package enables an interface for accessing MTIA backend in python
 """
 
 import threading
-import traceback
 from collections.abc import Callable
 from typing import Any
 
 import torch
 from torch import Tensor
 from torch._environment import is_fbcode, is_prod
-from torch._utils import _LazySeedTracker
+from torch._utils import _capture_stack, _format_stack, _LazySeedTracker
 from torch.types import Device
 
 from ._utils import _get_device_index
@@ -27,7 +26,7 @@ default_generators: tuple[torch._C.Generator, ...] = ()  # type: ignore[assignme
 
 _initialized = False
 _queued_calls: list[
-    tuple[Callable[[], None], list[str]]
+    tuple[Callable[[], None], list[tuple[str, int, str]]]
 ] = []  # don't invoke these until initialization occurs
 _tls = threading.local()
 _initialization_lock = threading.Lock()
@@ -70,11 +69,11 @@ def _lazy_call(callable, **kwargs):
         else:
             global _lazy_seed_tracker
             if kwargs.get("seed_all", False):
-                _lazy_seed_tracker.queue_seed_all(callable, traceback.format_stack())
+                _lazy_seed_tracker.queue_seed_all(callable, _capture_stack())
             elif kwargs.get("seed", False):
-                _lazy_seed_tracker.queue_seed(callable, traceback.format_stack())
+                _lazy_seed_tracker.queue_seed(callable, _capture_stack())
             else:
-                _queued_calls.append((callable, traceback.format_stack()))
+                _queued_calls.append((callable, _capture_stack()))
 
 
 def _is_in_bad_fork() -> bool:
@@ -135,7 +134,7 @@ def _lazy_init() -> None:
                 except Exception as e:
                     msg = (
                         f"MTIA call failed lazily at initialization with error: {str(e)}\n\n"
-                        f"MTIA call was originally invoked at:\n\n{''.join(orig_traceback)}"
+                        f"MTIA call was originally invoked at:\n\n{_format_stack(orig_traceback)}"
                     )
                     raise DeferredMtiaCallError(msg) from e
         finally:

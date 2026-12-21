@@ -11583,6 +11583,49 @@ tensor([[[1.+1.j, 1.+1.j, 1.+1.j,  ..., 1.+1.j, 1.+1.j, 1.+1.j],
 
         torch.set_rng_state(rng_state)
 
+    def test_manual_seed_does_not_read_source_lines(self):
+        # Seeding a backend that isn't initialized saves the caller's stack, which is only
+        # shown if the deferred call fails. Reading source lines for it made seeding slow.
+        rng_state = torch.get_rng_state()
+        try:
+            with unittest.mock.patch("linecache.getlines", side_effect=AssertionError("read source lines")):
+                torch.manual_seed(0)
+                torch.seed()
+        finally:
+            torch.set_rng_state(rng_state)
+
+    def test_lazy_call_stack_formats_like_traceback(self):
+        import traceback
+
+        from torch._utils import _capture_stack, _format_stack
+
+        def capture():
+            return _capture_stack(), traceback.format_stack()
+
+        depth = len(capture()[0])
+        for limit in (None, 2, 0, -1, depth + 1):
+            with self.subTest(tracebacklimit=limit), unittest.mock.patch.object(sys, "tracebacklimit", limit, create=True):
+                stack, expected = capture()
+                self.assertEqual(_format_stack(stack), "".join(expected))
+
+    def test_lazy_call_stack_shows_source_from_zip_imports(self):
+        import importlib
+        import zipfile
+
+        from torch._utils import _capture_stack, _format_stack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "lazy_stack_mod.zip")
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("lazy_stack_mod.py", "def capture(f):\n    return f()  # zipped line\n")
+            sys.path.insert(0, path)
+            try:
+                stack = importlib.import_module("lazy_stack_mod").capture(_capture_stack)
+            finally:
+                sys.path.remove(path)
+                sys.modules.pop("lazy_stack_mod", None)
+            self.assertIn("return f()  # zipped line", _format_stack(stack))
+
     # FIXME: Describe this test and port to the generic device framework in a more
     #   appropriate test suite for the copy operation
     def test_copy_transpose(self):
